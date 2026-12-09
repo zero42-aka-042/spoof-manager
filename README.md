@@ -9,7 +9,7 @@ A fork of [whew-inc/FakeGApps](https://github.com/whew-inc/FakeGApps), rewritten
   - **From manifest (`MANIFEST`)** — classic FakeGApps behavior (`<meta-data android:name="fake-signature">`, e.g., microG / FakeStore).
   - **Custom signature (`CUSTOM`)** — spoof with a custom DER certificate in hex format.
 - Global spoofing toggle and default manifest-spoofing toggle.
-- Android 9–16 support (`PackageInfo.signatures` and `PackageInfo.signingInfo`).
+- Android 9–17 support (`PackageInfo.signatures` and `PackageInfo.signingInfo`).
 
 ## Build
 1. Open the project in Android Studio, or build via Gradle Wrapper:
