@@ -1,0 +1,242 @@
+name: Build APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6.0.3
+        with:
+          fetch-depth: 0
+
+      - name: Detect build type
+        id: detect
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_BEFORE: ${{ github.event.before }}
+          CURRENT_SHA: ${{ github.sha }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            echo "build_type=prerelease" >> "$GITHUB_OUTPUT"
+            echo "Manual run: Pre-release"
+            exit 0
+          fi
+
+          if [[ "$EVENT_BEFORE" =~ ^0+$ ]]; then
+            CHANGED_FILES=$(git diff-tree --root --no-commit-id --name-only -r "$CURRENT_SHA")
+          else
+            CHANGED_FILES=$(git diff --name-only "$EVENT_BEFORE" "$CURRENT_SHA")
+          fi
+
+          echo "Changed files:"
+          echo "$CHANGED_FILES"
+
+          RELEASE=false
+          OTHER=false
+
+          while IFS= read -r FILE; do
+            [ -z "$FILE" ] && continue
+
+            case "$FILE" in
+              README.md|readme.md|*/README.md|*/readme.md)
+                ;;
+              app/build.gradle.kts)
+                RELEASE=true
+                ;;
+              *)
+                OTHER=true
+                ;;
+            esac
+          done <<< "$CHANGED_FILES"
+
+          if [ "$RELEASE" = true ]; then
+            VERSION=$(sed -nE \
+              's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' \
+              app/build.gradle.kts | head -n 1)
+
+            if [ -z "$VERSION" ]; then
+              echo "ERROR: versionName not found in app/build.gradle.kts"
+              exit 1
+            fi
+
+            echo "build_type=release" >> "$GITHUB_OUTPUT"
+            echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+
+            echo "Release build: v$VERSION"
+
+          elif [ "$OTHER" = true ]; then
+            echo "build_type=prerelease" >> "$GITHUB_OUTPUT"
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+
+            echo "Pre-release build"
+
+          else
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+            echo "Only README changes. Skipping build."
+          fi
+
+      - name: Set up JDK 17
+        if: steps.detect.outputs.should_build == 'true'
+        uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        if: steps.detect.outputs.should_build == 'true'
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Prepare Release Keystore
+        if: steps.detect.outputs.should_build == 'true'
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          SECRET_STORE_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          SECRET_KEY_PASS: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          KEYSTORE_PATH="$RUNNER_TEMP/release-keystore.p12"
+
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+            echo "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+
+            echo "KEYSTORE_FILE=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+            echo "KEYSTORE_PASSWORD=$SECRET_STORE_PASS" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=$SECRET_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$SECRET_KEY_PASS" >> "$GITHUB_ENV"
+          else
+            echo "key not found!"
+            exit 1
+          fi
+
+      - name: Build APK
+        if: steps.detect.outputs.should_build == 'true'
+        run: |
+          gradle assembleRelease
+
+      - name: Scan APK on VirusTotal
+        if: steps.detect.outputs.should_build == 'true'
+        id: vt_scan
+        env:
+          VT_API_KEY: ${{ secrets.VT_API_KEY }}
+        run: |
+          APK_PATH=$(find . -path '*/build/outputs/apk/release/app-release.apk' | head -n 1)
+
+          if [ -z "$APK_PATH" ]; then
+            echo "ERROR: app-release.apk not found"
+            exit 1
+          fi
+
+          APK_SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
+          VT_GUI_URL="https://www.virustotal.com/gui/file/${APK_SHA256}"
+
+          echo "apk_path=$APK_PATH" >> "$GITHUB_OUTPUT"
+          echo "apk_sha256=$APK_SHA256" >> "$GITHUB_OUTPUT"
+          echo "vt_url=$VT_GUI_URL" >> "$GITHUB_OUTPUT"
+
+          if [ -z "$VT_API_KEY" ]; then
+            echo "vt_summary=Skipped (VT_API_KEY not configured)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          FILE_SIZE=$(stat -c%s "$APK_PATH")
+
+          if [ "$FILE_SIZE" -gt 33554432 ]; then
+            UPLOAD_URL=$(curl -sS \
+              -H "x-apikey: $VT_API_KEY" \
+              "https://www.virustotal.com/api/v3/files/upload_url" | jq -r '.data')
+          else
+            UPLOAD_URL="https://www.virustotal.com/api/v3/files"
+          fi
+
+          UPLOAD_RESP=$(curl -sS -X POST "$UPLOAD_URL" \
+            -H "x-apikey: $VT_API_KEY" \
+            -F "file=@${APK_PATH};filename=spoof-manager.apk")
+
+          ANALYSIS_ID=$(echo "$UPLOAD_RESP" | jq -r '.data.id // empty')
+
+          if [ -z "$ANALYSIS_ID" ]; then
+            echo "VirusTotal upload failed: $UPLOAD_RESP"
+            exit 1
+          fi
+
+          VT_SUMMARY="Scan queued (open link for live results)"
+
+          for i in $(seq 1 10); do
+            sleep 15
+
+            ANALYSIS_RESP=$(curl -sS \
+              -H "x-apikey: $VT_API_KEY" \
+              "https://www.virustotal.com/api/v3/analyses/${ANALYSIS_ID}")
+
+            STATUS=$(echo "$ANALYSIS_RESP" | jq -r '.data.attributes.status // empty')
+
+            if [ "$STATUS" = "completed" ]; then
+              MALICIOUS=$(echo "$ANALYSIS_RESP" | jq -r '.data.attributes.stats.malicious // 0')
+              SUSPICIOUS=$(echo "$ANALYSIS_RESP" | jq -r '.data.attributes.stats.suspicious // 0')
+              HARMLESS=$(echo "$ANALYSIS_RESP" | jq -r '.data.attributes.stats.harmless // 0')
+              UNDETECTED=$(echo "$ANALYSIS_RESP" | jq -r '.data.attributes.stats.undetected // 0')
+
+              TOTAL=$((MALICIOUS + SUSPICIOUS + HARMLESS + UNDETECTED))
+              VT_SUMMARY="${MALICIOUS} malicious, ${SUSPICIOUS} suspicious / ${TOTAL} engines"
+              break
+            fi
+          done
+
+          echo "vt_summary=$VT_SUMMARY" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release
+        if: steps.detect.outputs.should_build == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILD_TYPE: ${{ steps.detect.outputs.build_type }}
+          VERSION: ${{ steps.detect.outputs.version }}
+          APK_PATH: ${{ steps.vt_scan.outputs.apk_path }}
+          APK_SHA256: ${{ steps.vt_scan.outputs.apk_sha256 }}
+          VT_URL: ${{ steps.vt_scan.outputs.vt_url }}
+          VT_SUMMARY: ${{ steps.vt_scan.outputs.vt_summary }}
+        run: |
+          cp "$APK_PATH" spoof-manager.apk
+
+          if [ "$BUILD_TYPE" = "release" ]; then
+            TAG_NAME="v$VERSION"
+            RELEASE_TITLE="$VERSION"
+          else
+            BUILD_TS=$(date -u +%s)
+            TAG_NAME="ci-$(date -u -d "@$BUILD_TS" +'%Y%m%d-%H%M%S')"
+            RELEASE_TITLE="CI ($(date -u -d "@$BUILD_TS" +'%Y-%m-%d %H:%M UTC'))"
+          fi
+
+          printf "### Security & Verification\n- **VirusTotal Scan:** [%s](%s)\n- **SHA-256:** \`%s\`\n- **Commit:** \`%s\`\n" \
+            "$VT_SUMMARY" "$VT_URL" "$APK_SHA256" "${{ github.sha }}" > release_notes.md
+
+          if [ "$BUILD_TYPE" = "release" ]; then
+            gh release create "$TAG_NAME" spoof-manager.apk \
+              --title "$RELEASE_TITLE" \
+              --notes-file release_notes.md
+          else
+            gh release create "$TAG_NAME" spoof-manager.apk \
+              --prerelease \
+              --title "$RELEASE_TITLE" \
+              --notes-file release_notes.md
+          fi
+
+      - name: Upload APK artifact
+        if: steps.detect.outputs.should_build == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: spoof-manager-${{ steps.detect.outputs.build_type }}-apk
+          path: spoof-manager.apk
