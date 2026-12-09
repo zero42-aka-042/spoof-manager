@@ -1,14 +1,11 @@
-import org.jetbrains.kotlin.gradle.dsl.JvmTarget
-
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
     namespace = "org.zero42.lsp.sm"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "org.zero42.lsp.sm"
@@ -60,16 +57,10 @@ android {
     }
 }
 
-kotlin {
-    compilerOptions {
-        jvmTarget.set(JvmTarget.JVM_17)
-    }
-}
-
 dependencies {
     // LibXposed Modern API 102
     compileOnly("io.github.libxposed:api:102.0.0")
-    implementation("io.github.libxposed:service:102.0.1")
+    implementation("io.github.libxposed:service:102.0.0")
 
     // Core & Lifecycle
     implementation("androidx.core:core-ktx:1.15.0")

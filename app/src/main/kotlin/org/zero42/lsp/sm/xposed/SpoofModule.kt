@@ -146,7 +146,7 @@ class SpoofModule : XposedModule() {
         }
     }
 
-    private fun extractMetaDataFromArgs(args: Array<Any?>): Bundle? {
+    private fun extractMetaDataFromArgs(args: List<Any?>): Bundle? {
         val firstArg = args.firstOrNull() ?: return null
         return runCatching {
             val directMeta = runCatching { firstArg.javaClass.getMethod("getMetaData").invoke(firstArg) as? Bundle }.getOrNull()
