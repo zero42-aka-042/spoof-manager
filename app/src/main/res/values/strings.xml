@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">spoof manager</string>
+    <string name="module_description">Per-app signature spoofing manager for LSPosed API 102 (FakeGApps fork)</string>
+</resources>

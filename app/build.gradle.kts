@@ -1,74 +1,71 @@
-@file:Suppress("UnstableApiUsage")
-
-import com.android.build.gradle.tasks.PackageAndroidArtifact
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
-    namespace = "inc.whew.android.fakegapps"
-    compileSdk = 35
+    namespace = "org.zero42.lsp.sm"
+    compileSdk = 36
 
     defaultConfig {
-        applicationId = "inc.whew.android.fakegapps"
-        minSdk = 15
-        targetSdk = 35
-        versionCode = 13
-        versionName = "6.6"
-    }
-
-    signingConfigs {
-        create("release") {
-            if (project.hasProperty("RELEASE_KEY_ALIAS")) {
-                storeFile = file(project.properties["RELEASE_STORE_FILE"].toString())
-                storePassword = project.properties["RELEASE_STORE_PASSWORD"].toString()
-                keyAlias = project.properties["RELEASE_KEY_ALIAS"].toString()
-                keyPassword = project.properties["RELEASE_KEY_PASSWORD"].toString()
-            }
-        }
+        applicationId = "org.zero42.lsp.sm"
+        minSdk = 28
+        targetSdk = 36
+        versionCode = 100
+        versionName = "1.0.0"
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro",
+                "proguard-rules.pro"
             )
-            if (project.hasProperty("RELEASE_KEY_ALIAS")) {
-                signingConfig = signingConfigs["release"]
-            }
-            vcsInfo {
-                include = false
-            }
         }
-        debug {
-            vcsInfo {
-                include = false
-            }
-        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        compose = true
     }
 
     packaging {
-        dex {
-            useLegacyPackaging = false
+        resources {
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+}
 
-    // https://gitlab.com/IzzyOnDroid/repo/-/issues/491
-    dependenciesInfo {
-        includeInApk = false
-        includeInBundle = false
-    }
-
-    // https://stackoverflow.com/a/77745844
-    tasks.withType<PackageAndroidArtifact> {
-        doFirst { appMetadata.asFile.orNull?.writeText("") }
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
     }
 }
 
 dependencies {
-    compileOnly("de.robv.android.xposed:api:82")
-    compileOnly("de.robv.android.xposed:api:82:sources")
+    // LibXposed Modern API 102
+    compileOnly("io.github.libxposed:api:102.0.0")
+    implementation("io.github.libxposed:service:102.0.1")
+
+    // Core & Lifecycle
+    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+
+    // Jetpack Compose + Material 3
+    val composeBom = platform("androidx.compose:compose-bom:2025.05.00")
+    implementation(composeBom)
+    implementation("androidx.activity:activity-compose:1.10.1")
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-extended")
 }

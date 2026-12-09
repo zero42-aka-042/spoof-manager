@@ -1,15 +1,21 @@
-# FakeGApps
-Used in combination with [MicroG](https://microg.org/) to enable Google Cloud Messaging (GCM) and much more without proprietary Google Play Services.
+# spoof manager (`org.zero42.lsp.sm`)
 
-Supports Android 4.0 - 16
+A fork of [whew-inc/FakeGApps](https://github.com/whew-inc/FakeGApps), rewritten for **LSPosed / libxposed API 102** with a Jetpack Compose dark-themed GUI and per-app signature spoofing configuration.
 
-## Prerequisites
-- **MicroG** installed (I personally recommend [nift4's microG Installer Revived](https://github.com/nift4/microg_installer_revived) to install MicroG)
-- Working **Xposed Framework** installation (Ex. [LSPosed](https://github.com/LSPosed/LSPosed), [EdXposed](https://github.com/ElderDrivers/EdXposed), [Dreamland](https://github.com/canyie/Dreamland) ...)
+## Features
+- **libxposed API 102** support (`XposedModule`, `RemotePreferences`, `META-INF/xposed/*`).
+- Per-app spoofing rules:
+  - **Disabled (`DISABLED`)** — signature is not spoofed.
+  - **From manifest (`MANIFEST`)** — classic FakeGApps behavior (`<meta-data android:name="fake-signature">`, e.g., microG / FakeStore).
+  - **Custom signature (`CUSTOM`)** — spoof with a custom DER certificate in hex format.
+- Global spoofing toggle and default manifest-spoofing toggle.
+- Android 9–16 support (`PackageInfo.signatures` and `PackageInfo.signingInfo`).
 
-## Installation
-Install the APK from the [releases section](https://github.com/whew-inc/FakeGApps/releases) and enable it in your Xposed framework provider. Make sure to enable FakeGapps in your Xposed framework provider.
-
-Reboot your device. If everything went right, MicroG should now have a checkmark next to "System spoofs signature" in its self-check.
-
-[FakeGApps is also available in the LSPosed repository](https://modules.lsposed.org/module/inc.whew.android.fakegapps)
+## Build
+1. Open the project in Android Studio, or build via Gradle Wrapper:
+   ```bash
+   gradle wrapper
+   ./gradlew assembleRelease
+   ```
+2. Install the APK on a device running a framework that supports **libxposed API 102** (e.g., Vector 2.2+ / LSPosed API 102).
+3. Enable **spoof manager** in the **System Framework** (`system`) scope and reboot the device.

@@ -1,17 +1,11 @@
-# Add project specific ProGuard rules here.
-# By default, the flags in this file are appended to flags specified
-# in /home/thermatk/android-sdk-linux/tools/proguard/proguard-android.txt
-# You can edit the include path and order by changing the proguardFiles
-# directive in build.gradle.kts.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Keep Xposed module entry point and callbacks
+-keep class org.zero42.lsp.sm.xposed.SpoofModule {
+    public <init>();
+    public *;
+}
 
-# Add any project specific keep options here:
+-keep class org.zero42.lsp.sm.xposed.SignatureSpoofer { *; }
+-keepclassmembers enum org.zero42.lsp.sm.config.SpoofMode { *; }
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+-dontwarn io.github.libxposed.**
+-keep class io.github.libxposed.** { *; }
