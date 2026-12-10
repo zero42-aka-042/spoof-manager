@@ -84,7 +84,7 @@ jobs:
 
           else
             echo "should_build=false" >> "$GITHUB_OUTPUT"
-            echo "Only README changes. Skipping build."
+            echo "Only docs/README/fastlane changes. Skipping build."
           fi
 
       - name: Set up JDK 17
@@ -211,6 +211,16 @@ jobs:
         run: |
           cp "$APK_PATH" spoof-manager.apk
 
+          MAPPING_PATH=$(find . -path '*/build/outputs/mapping/release/mapping.txt' | head -n 1)
+          RELEASE_FILES=(spoof-manager.apk)
+
+          if [ -n "$MAPPING_PATH" ]; then
+            cp "$MAPPING_PATH" mapping.txt
+            RELEASE_FILES+=(mapping.txt)
+          else
+            echo "WARNING: mapping.txt not found (isMinifyEnabled may be disabled)"
+          fi
+
           if [ "$BUILD_TYPE" = "release" ]; then
             TAG_NAME="v$VERSION"
             RELEASE_TITLE="$VERSION"
@@ -224,19 +234,21 @@ jobs:
             "$VT_SUMMARY" "$VT_URL" "$APK_SHA256" "${{ github.sha }}" > release_notes.md
 
           if [ "$BUILD_TYPE" = "release" ]; then
-            gh release create "$TAG_NAME" spoof-manager.apk \
+            gh release create "$TAG_NAME" "${RELEASE_FILES[@]}" \
               --title "$RELEASE_TITLE" \
               --notes-file release_notes.md
           else
-            gh release create "$TAG_NAME" spoof-manager.apk \
+            gh release create "$TAG_NAME" "${RELEASE_FILES[@]}" \
               --prerelease \
               --title "$RELEASE_TITLE" \
               --notes-file release_notes.md
           fi
 
-      - name: Upload APK artifact
+      - name: Upload build artifacts
         if: steps.detect.outputs.should_build == 'true'
         uses: actions/upload-artifact@v6
         with:
           name: spoof-manager-${{ steps.detect.outputs.build_type }}-apk
-          path: spoof-manager.apk
+          path: |
+            spoof-manager.apk
+            mapping.txt
