@@ -8,11 +8,11 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "org.zero42.lsp.sm"
+        applicationId = "io.github.zero42_aka_042.spoofmanager"
         minSdk = 28
         targetSdk = 36
-        versionCode = 101
-        versionName = "1.0.1"
+        versionCode = 120
+        versionName = "1.2.0"
     }
 
     signingConfigs {

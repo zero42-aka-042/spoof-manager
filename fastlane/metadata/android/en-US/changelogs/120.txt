@@ -1,0 +1,1 @@
+- Changed applicationId to io.github.zero42_aka_042.spoofmanager for lsposed repository

@@ -1,4 +1,4 @@
-# spoof manager (`org.zero42.lsp.sm`)
+# spoof manager (`io.github.zero42_aka_042.spoofmanager`)
 
 A fork of [whew-inc/FakeGApps](https://github.com/whew-inc/FakeGApps), rewritten for **LSPosed / libxposed API 102** with a Jetpack Compose dark-themed GUI and per-app signature spoofing configuration.
 
