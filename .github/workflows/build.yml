@@ -49,7 +49,7 @@ jobs:
             [ -z "$FILE" ] && continue
 
             case "$FILE" in
-              README.md|readme.md|*/README.md|*/readme.md)
+              README.md|readme.md|*/README.md|*/readme.md|fastlane/*)
                 ;;
               app/build.gradle.kts)
                 RELEASE=true

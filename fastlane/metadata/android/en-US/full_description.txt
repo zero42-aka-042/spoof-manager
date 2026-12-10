@@ -1,0 +1,11 @@
+spoof manager is a fork of FakeGApps rewritten for modern LSPosed / libxposed API 102 frameworks.
+
+Features:
+- Per-app signature spoofing rules via a dark-themed Jetpack Compose GUI
+- Three modes per app: Disabled, From manifest (fake-signature), or Custom DER hex certificate
+- Global spoofing toggle and optional default manifest spoofing
+- Android 9–16 support (PackageInfo.signatures and PackageInfo.signingInfo)
+
+Requirements:
+- Rooted device with a framework supporting libxposed API 102 (e.g., Vector 2.2+ / LSPosed API 102)
+- Enable the module for System Framework (system) and reboot

@@ -1,0 +1,1 @@
+Per-app signature spoofing manager for LSPosed API 102

@@ -1,0 +1,3 @@
+- Initial release for libxposed API 102
+- Added Jetpack Compose dark GUI with per-app spoofing rules
+- Added Disabled, Manifest, and Custom Hex signature modes
