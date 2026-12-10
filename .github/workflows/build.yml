@@ -127,76 +127,79 @@ jobs:
         run: |
           gradle assembleRelease
 
-      - name: Scan APK on VirusTotal
+      - name: Hash & submit files to VirusTotal
         if: steps.detect.outputs.should_build == 'true'
         id: vt_scan
         env:
           VT_API_KEY: ${{ secrets.VT_API_KEY }}
         run: |
           APK_PATH=$(find . -path '*/build/outputs/apk/release/app-release.apk' | head -n 1)
-
           if [ -z "$APK_PATH" ]; then
             echo "ERROR: app-release.apk not found"
             exit 1
           fi
 
-          APK_SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
-          VT_GUI_URL="https://www.virustotal.com/gui/file/${APK_SHA256}"
+          cp "$APK_PATH" spoof-manager.apk
+          APK_SHA256=$(sha256sum spoof-manager.apk | awk '{print $1}')
+          APK_VT_URL="https://www.virustotal.com/gui/file/${APK_SHA256}"
 
-          echo "apk_path=$APK_PATH" >> "$GITHUB_OUTPUT"
           echo "apk_sha256=$APK_SHA256" >> "$GITHUB_OUTPUT"
-          echo "vt_url=$VT_GUI_URL" >> "$GITHUB_OUTPUT"
+          echo "apk_vt_url=$APK_VT_URL" >> "$GITHUB_OUTPUT"
+
+          MAPPING_PATH=$(find . -path '*/build/outputs/mapping/release/mapping.txt' | head -n 1)
+          HAS_MAPPING=false
+          if [ -n "$MAPPING_PATH" ] && [ -s "$MAPPING_PATH" ]; then
+            cp "$MAPPING_PATH" mapping.txt
+            MAPPING_SHA256=$(sha256sum mapping.txt | awk '{print $1}')
+            MAPPING_VT_URL="https://www.virustotal.com/gui/file/${MAPPING_SHA256}"
+            HAS_MAPPING=true
+
+            echo "mapping_sha256=$MAPPING_SHA256" >> "$GITHUB_OUTPUT"
+            echo "mapping_vt_url=$MAPPING_VT_URL" >> "$GITHUB_OUTPUT"
+          else
+            echo "WARNING: mapping.txt not found"
+          fi
+          echo "has_mapping=$HAS_MAPPING" >> "$GITHUB_OUTPUT"
 
           if [ -z "$VT_API_KEY" ]; then
-            echo "vt_summary=Skipped (VT_API_KEY not configured)" >> "$GITHUB_OUTPUT"
+            echo "VT_API_KEY not configured, skipping VirusTotal uploads"
             exit 0
           fi
 
-          FILE_SIZE=$(stat -c%s "$APK_PATH")
+          upload_to_vt() {
+            local FILE_PATH="$1"
+            local FILE_NAME="$2"
+            local FILE_SIZE
+            FILE_SIZE=$(stat -c%s "$FILE_PATH")
 
-          if [ "$FILE_SIZE" -gt 33554432 ]; then
-            UPLOAD_URL=$(curl -sS \
-              -H "x-apikey: $VT_API_KEY" \
-              "https://www.virustotal.com/api/v3/files/upload_url" | jq -r '.data')
-          else
-            UPLOAD_URL="https://www.virustotal.com/api/v3/files"
-          fi
-
-          UPLOAD_RESP=$(curl -sS -X POST "$UPLOAD_URL" \
-            -H "x-apikey: $VT_API_KEY" \
-            -F "file=@${APK_PATH};filename=spoof-manager.apk")
-
-          ANALYSIS_ID=$(echo "$UPLOAD_RESP" | jq -r '.data.id // empty')
-
-          if [ -z "$ANALYSIS_ID" ]; then
-            echo "VirusTotal upload failed: $UPLOAD_RESP"
-            exit 1
-          fi
-
-          VT_SUMMARY="Scan queued (open link for live results)"
-
-          for i in $(seq 1 10); do
-            sleep 15
-
-            ANALYSIS_RESP=$(curl -sS \
-              -H "x-apikey: $VT_API_KEY" \
-              "https://www.virustotal.com/api/v3/analyses/${ANALYSIS_ID}")
-
-            STATUS=$(echo "$ANALYSIS_RESP" | jq -r '.data.attributes.status // empty')
-
-            if [ "$STATUS" = "completed" ]; then
-              MALICIOUS=$(echo "$ANALYSIS_RESP" | jq -r '.data.attributes.stats.malicious // 0')
-              SUSPICIOUS=$(echo "$ANALYSIS_RESP" | jq -r '.data.attributes.stats.suspicious // 0')
-              HARMLESS=$(echo "$ANALYSIS_RESP" | jq -r '.data.attributes.stats.harmless // 0')
-              UNDETECTED=$(echo "$ANALYSIS_RESP" | jq -r '.data.attributes.stats.undetected // 0')
-
-              TOTAL=$((MALICIOUS + SUSPICIOUS + HARMLESS + UNDETECTED))
-              VT_SUMMARY="${MALICIOUS} malicious, ${SUSPICIOUS} suspicious / ${TOTAL} engines"
-              break
+            local UPLOAD_URL="https://www.virustotal.com/api/v3/files"
+            if [ "$FILE_SIZE" -gt 33554432 ]; then
+              UPLOAD_URL=$(curl -sS \
+                -H "x-apikey: $VT_API_KEY" \
+                "https://www.virustotal.com/api/v3/files/upload_url" | jq -r '.data // empty')
             fi
-          done
 
-          echo "vt_summary=$VT_SUMMARY" >> "$GITHUB_OUTPUT"
+            local UPLOAD_RESP
+            UPLOAD_RESP=$(curl -sS -X POST "$UPLOAD_URL" \
+              -H "x-apikey: $VT_API_KEY" \
+              -F "file=@${FILE_PATH};filename=${FILE_NAME}")
+
+            local ANALYSIS_ID
+            ANALYSIS_ID=$(echo "$UPLOAD_RESP" | jq -r '.data.id // empty')
+
+            if [ -z "$ANALYSIS_ID" ]; then
+              echo "VirusTotal upload failed for ${FILE_NAME}: $UPLOAD_RESP"
+              exit 1
+            fi
+
+            echo "Submitted ${FILE_NAME} to VirusTotal (analysis id: ${ANALYSIS_ID})"
+          }
+
+          upload_to_vt "spoof-manager.apk" "spoof-manager.apk"
+
+          if [ "$HAS_MAPPING" = true ]; then
+            upload_to_vt "mapping.txt" "mapping.txt"
+          fi
 
       - name: Create GitHub Release
         if: steps.detect.outputs.should_build == 'true'
@@ -204,21 +207,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BUILD_TYPE: ${{ steps.detect.outputs.build_type }}
           VERSION: ${{ steps.detect.outputs.version }}
-          APK_PATH: ${{ steps.vt_scan.outputs.apk_path }}
           APK_SHA256: ${{ steps.vt_scan.outputs.apk_sha256 }}
-          VT_URL: ${{ steps.vt_scan.outputs.vt_url }}
-          VT_SUMMARY: ${{ steps.vt_scan.outputs.vt_summary }}
+          APK_VT_URL: ${{ steps.vt_scan.outputs.apk_vt_url }}
+          HAS_MAPPING: ${{ steps.vt_scan.outputs.has_mapping }}
+          MAPPING_SHA256: ${{ steps.vt_scan.outputs.mapping_sha256 }}
+          MAPPING_VT_URL: ${{ steps.vt_scan.outputs.mapping_vt_url }}
         run: |
-          cp "$APK_PATH" spoof-manager.apk
-
-          MAPPING_PATH=$(find . -path '*/build/outputs/mapping/release/mapping.txt' | head -n 1)
           RELEASE_FILES=(spoof-manager.apk)
-
-          if [ -n "$MAPPING_PATH" ]; then
-            cp "$MAPPING_PATH" mapping.txt
+          if [ "$HAS_MAPPING" = "true" ]; then
             RELEASE_FILES+=(mapping.txt)
-          else
-            echo "WARNING: mapping.txt not found (isMinifyEnabled may be disabled)"
           fi
 
           if [ "$BUILD_TYPE" = "release" ]; then
@@ -230,8 +227,18 @@ jobs:
             RELEASE_TITLE="CI ($(date -u -d "@$BUILD_TS" +'%Y-%m-%d %H:%M UTC'))"
           fi
 
-          printf "### Security & Verification\n- **VirusTotal Scan:** [%s](%s)\n- **SHA-256:** \`%s\`\n- **Commit:** \`%s\`\n" \
-            "$VT_SUMMARY" "$VT_URL" "$APK_SHA256" "${{ github.sha }}" > release_notes.md
+          {
+            echo "### Security & Verification"
+            echo "- **spoof-manager.apk**"
+            echo "  - **SHA-256:** \`$APK_SHA256\`"
+            echo "  - **VirusTotal:** $APK_VT_URL"
+            if [ "$HAS_MAPPING" = "true" ]; then
+              echo "- **mapping.txt**"
+              echo "  - **SHA-256:** \`$MAPPING_SHA256\`"
+              echo "  - **VirusTotal:** $MAPPING_VT_URL"
+            fi
+            echo "- **Commit:** \`${{ github.sha }}\`"
+          } > release_notes.md
 
           if [ "$BUILD_TYPE" = "release" ]; then
             gh release create "$TAG_NAME" "${RELEASE_FILES[@]}" \
