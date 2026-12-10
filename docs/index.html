@@ -1,39 +1,584 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>spoof manager</title>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#101014">
+
+  <title>Spoof Manager — Signature Spoofing for Android</title>
+
+  <meta name="description"
+        content="Spoof Manager is an LSPosed module for per-app Android signature spoofing, built for libxposed API 102.">
+
+  <meta property="og:title" content="Spoof Manager">
+  <meta property="og:description"
+        content="Per-app signature spoofing for modern Android frameworks.">
+  <meta property="og:type" content="website">
+
   <style>
-    :root { color-scheme: dark; }
+    :root {
+      color-scheme: dark;
+      --bg: #101014;
+      --surface: #19191f;
+      --surface-hover: #22222b;
+      --border: #30303b;
+      --text: #f3f0fa;
+      --muted: #aaa5b7;
+      --accent: #b69cff;
+      --accent-dark: #8561db;
+      --radius: 20px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
     body {
-      margin: 0; font-family: system-ui, -apple-system, sans-serif;
-      background: #121212; color: #eaeaea; line-height: 1.6;
+      background:
+        radial-gradient(ellipse at 50% -20%, #38245b 0%, transparent 55%),
+        var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, BlinkMacSystemFont,
+                   "Segoe UI", sans-serif;
+      line-height: 1.6;
     }
-    main { max-width: 720px; margin: 0 auto; padding: 48px 20px; }
-    h1 { margin-top: 0; font-size: 2rem; }
-    .btn {
-      display: inline-block; margin-top: 12px; padding: 10px 18px;
-      background: #3b82f6; color: #fff; text-decoration: none;
-      border-radius: 8px; font-weight: 600;
+
+    a {
+      color: inherit;
+      text-decoration: none;
     }
-    .btn.secondary { background: #262626; margin-left: 8px; }
-    ul { padding-left: 20px; }
-    code { background: #1f1f1f; padding: 2px 6px; border-radius: 4px; }
+
+    .container {
+      width: min(1100px, calc(100% - 40px));
+      margin: auto;
+    }
+
+    header {
+      padding: 24px 0;
+      border-bottom: 1px solid #ffffff10;
+    }
+
+    nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-weight: 750;
+      font-size: 19px;
+      letter-spacing: -0.5px;
+    }
+
+    .brand-icon {
+      width: 38px;
+      height: 38px;
+      display: grid;
+      place-items: center;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #c7aaff, #7953c7);
+      color: #171020;
+      font-size: 20px;
+      font-weight: 900;
+    }
+
+    .nav-links {
+      display: flex;
+      gap: 24px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .nav-links a:hover {
+      color: var(--accent);
+    }
+
+    .hero {
+      text-align: center;
+      padding: 110px 0 90px;
+    }
+
+    .eyebrow {
+      display: inline-block;
+      padding: 6px 13px;
+      margin-bottom: 24px;
+      border: 1px solid #b69cff55;
+      border-radius: 100px;
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 1.2px;
+      text-transform: uppercase;
+    }
+
+    h1 {
+      font-size: clamp(42px, 8vw, 76px);
+      line-height: 1.08;
+      letter-spacing: -3px;
+      margin-bottom: 24px;
+    }
+
+    h1 span {
+      background: linear-gradient(100deg, #d6c5ff, #9872e9);
+      background-clip: text;
+      -webkit-background-clip: text;
+      color: transparent;
+    }
+
+    .hero-description {
+      max-width: 650px;
+      margin: auto;
+      color: var(--muted);
+      font-size: 18px;
+    }
+
+    .buttons {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 14px;
+      margin-top: 34px;
+    }
+
+    .button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 13px 23px;
+      border-radius: 12px;
+      font-weight: 700;
+      font-size: 14px;
+      transition: 0.2s ease;
+    }
+
+    .button-primary {
+      background: var(--accent);
+      color: #1b1426;
+    }
+
+    .button-primary:hover {
+      background: #d0bdff;
+      transform: translateY(-2px);
+    }
+
+    .button-secondary {
+      background: var(--surface);
+      border: 1px solid var(--border);
+    }
+
+    .button-secondary:hover {
+      background: var(--surface-hover);
+      transform: translateY(-2px);
+    }
+
+    .stats {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 55px;
+    }
+
+    .stat {
+      padding: 9px 16px;
+      border: 1px solid var(--border);
+      border-radius: 100px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    section {
+      padding: 65px 0;
+    }
+
+    .section-heading {
+      text-align: center;
+      margin-bottom: 38px;
+    }
+
+    .section-heading h2 {
+      font-size: 32px;
+      letter-spacing: -1px;
+      margin-bottom: 8px;
+    }
+
+    .section-heading p {
+      color: var(--muted);
+    }
+
+    .features {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 16px;
+    }
+
+    .card {
+      background: linear-gradient(145deg, #1d1d25, #17171d);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 27px;
+      transition: 0.2s ease;
+    }
+
+    .card:hover {
+      border-color: #9c7bd966;
+      transform: translateY(-3px);
+    }
+
+    .card-icon {
+      width: 42px;
+      height: 42px;
+      display: grid;
+      place-items: center;
+      border-radius: 13px;
+      background: #a986e91c;
+      color: var(--accent);
+      font-size: 20px;
+      margin-bottom: 18px;
+    }
+
+    .card h3 {
+      font-size: 18px;
+      margin-bottom: 8px;
+    }
+
+    .card p {
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .mode {
+      display: flex;
+      align-items: flex-start;
+      gap: 16px;
+      padding: 20px 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .mode:last-child {
+      border-bottom: 0;
+    }
+
+    .mode-code {
+      min-width: 105px;
+      padding: 5px 10px;
+      border-radius: 8px;
+      background: #a986e91c;
+      color: var(--accent);
+      font-family: monospace;
+      font-size: 13px;
+      text-align: center;
+    }
+
+    .mode p {
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .requirements {
+      max-width: 700px;
+      margin: auto;
+    }
+
+    .requirements ul {
+      padding-left: 22px;
+      color: var(--muted);
+    }
+
+    .requirements li {
+      margin: 12px 0;
+    }
+
+    .requirements strong {
+      color: var(--text);
+    }
+
+    .cta {
+      text-align: center;
+      padding: 55px 25px;
+      border: 1px solid #a986e944;
+      border-radius: 28px;
+      background:
+        radial-gradient(ellipse at center, #55368a33, transparent 70%),
+        var(--surface);
+    }
+
+    .cta h2 {
+      font-size: 30px;
+      margin-bottom: 12px;
+    }
+
+    .cta p {
+      color: var(--muted);
+      margin-bottom: 24px;
+    }
+
+    footer {
+      margin-top: 75px;
+      padding: 28px 0;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 13px;
+      text-align: center;
+    }
+
+    footer a {
+      color: var(--accent);
+    }
+
+    @media (max-width: 650px) {
+      .nav-links {
+        gap: 12px;
+        font-size: 12px;
+      }
+
+      .hero {
+        padding: 80px 0 65px;
+      }
+
+      h1 {
+        letter-spacing: -2px;
+      }
+
+      .features {
+        grid-template-columns: 1fr;
+      }
+
+      .section-heading h2 {
+        font-size: 27px;
+      }
+
+      .mode {
+        flex-direction: column;
+        gap: 9px;
+      }
+    }
   </style>
 </head>
+
 <body>
-  <main>
-    <h1>spoof manager</h1>
-    <p>Per-app signature spoofing manager for <strong>LSPosed / libxposed API 102</strong> (fork of FakeGApps).</p>
-    <a class="btn" href="https://github.com/zero42-aka-042/spoof-manager/releases/latest">Download latest APK</a>
-    <a class="btn secondary" href="https://github.com/zero42-aka-042/spoof-manager">GitHub Repository</a>
-    <h2>Features</h2>
-    <ul>
-      <li>Per-app rules via Jetpack Compose dark GUI (<code>org.zero42.lsp.sm</code>)</li>
-      <li>Three modes per app: Disabled, From manifest (<code>fake-signature</code>), or Custom hex certificate</li>
-      <li>Android 9–17 support (<code>signatures</code> &amp; <code>signingInfo</code>)</li>
-    </ul>
-  </main>
+
+<header>
+  <div class="container">
+    <nav>
+      <a class="brand" href="#">
+        <div class="brand-icon">S</div>
+        Spoof Manager
+      </a>
+
+      <div class="nav-links">
+        <a href="#features">Features</a>
+        <a href="#requirements">Requirements</a>
+        <a href="https://github.com/zero42-aka-042/spoof-manager">Source</a>
+      </div>
+    </nav>
+  </div>
+</header>
+
+<main>
+
+  <section class="hero">
+    <div class="container">
+      <div class="eyebrow">Android · LSPosed · libxposed API 102</div>
+
+      <h1>
+        Signature spoofing.<br>
+        <span>Your rules.</span>
+      </h1>
+
+      <p class="hero-description">
+        Spoof Manager is a modern fork of FakeGApps, bringing
+        per-app signature spoofing configuration to modern
+        LSPosed and libxposed frameworks.
+      </p>
+
+      <div class="buttons">
+        <a class="button button-primary"
+           href="https://github.com/zero42-aka-042/spoof-manager/releases">
+          View Releases ↗
+        </a>
+
+        <a class="button button-secondary"
+           href="https://github.com/zero42-aka-042/spoof-manager">
+          View Source Code
+        </a>
+      </div>
+
+      <div class="stats">
+        <div class="stat">Android 9–16</div>
+        <div class="stat">libxposed API 102</div>
+        <div class="stat">Open Source</div>
+        <div class="stat">Per-app Rules</div>
+      </div>
+    </div>
+  </section>
+
+  <section id="features">
+    <div class="container">
+      <div class="section-heading">
+        <h2>Features</h2>
+        <p>Control signature spoofing on a per-application basis.</p>
+      </div>
+
+      <div class="features">
+
+        <article class="card">
+          <div class="card-icon">◈</div>
+          <h3>Per-app configuration</h3>
+          <p>
+            Configure signature spoofing individually for every
+            application instead of relying on a single global rule.
+          </p>
+        </article>
+
+        <article class="card">
+          <div class="card-icon">⌘</div>
+          <h3>Three spoofing modes</h3>
+          <p>
+            Choose between Disabled, From manifest, and Custom
+            certificate modes for each application.
+          </p>
+        </article>
+
+        <article class="card">
+          <div class="card-icon">⚙</div>
+          <h3>Global controls</h3>
+          <p>
+            Toggle signature spoofing globally and optionally
+            enable default manifest-based spoofing.
+          </p>
+        </article>
+
+        <article class="card">
+          <div class="card-icon">◐</div>
+          <h3>Modern interface</h3>
+          <p>
+            A dark-themed Jetpack Compose interface designed
+            for convenient configuration.
+          </p>
+        </article>
+
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="container">
+      <div class="section-heading">
+        <h2>Three modes. Full control.</h2>
+        <p>Choose how each application handles signature spoofing.</p>
+      </div>
+
+      <div class="card">
+
+        <div class="mode">
+          <div class="mode-code">DISABLED</div>
+          <div>
+            <h3>Disabled</h3>
+            <p>Signature spoofing is disabled for this application.</p>
+          </div>
+        </div>
+
+        <div class="mode">
+          <div class="mode-code">MANIFEST</div>
+          <div>
+            <h3>From manifest</h3>
+            <p>
+              Uses the <code>fake-signature</code> manifest metadata,
+              following the classic FakeGApps behavior.
+            </p>
+          </div>
+        </div>
+
+        <div class="mode">
+          <div class="mode-code">CUSTOM</div>
+          <div>
+            <h3>Custom certificate</h3>
+            <p>
+              Uses a custom DER-encoded certificate supplied
+              as a hexadecimal string.
+            </p>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </section>
+
+  <section id="requirements">
+    <div class="container">
+      <div class="section-heading">
+        <h2>Requirements</h2>
+        <p>What you need to get started.</p>
+      </div>
+
+      <div class="card requirements">
+        <ul>
+          <li>
+            A <strong>rooted Android device</strong>.
+          </li>
+          <li>
+            A framework supporting <strong>libxposed API 102</strong>,
+            such as Vector 2.2+ or LSPosed API 102.
+          </li>
+          <li>
+            Enable Spoof Manager for the
+            <strong>System Framework (system)</strong> scope.
+          </li>
+          <li>
+            Reboot your device after enabling the module.
+          </li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="container">
+      <div class="cta">
+        <h2>Open source. Built for Android.</h2>
+        <p>
+          Explore the source code, report issues, or get the latest release.
+        </p>
+
+        <div class="buttons">
+          <a class="button button-primary"
+             href="https://github.com/zero42-aka-042/spoof-manager">
+            GitHub Repository ↗
+          </a>
+
+          <a class="button button-secondary"
+             href="https://github.com/zero42-aka-042/spoof-manager/issues">
+            Report an Issue
+          </a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="container">
+    <p>
+      Spoof Manager · An independent fork of FakeGApps
+    </p>
+    <p>
+      Made by <a href="https://github.com/zero42-aka-042">zero42</a>
+      · Open Source
+    </p>
+  </div>
+</footer>
+
 </body>
 </html>
