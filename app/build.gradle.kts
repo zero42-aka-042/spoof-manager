@@ -11,8 +11,8 @@ android {
         applicationId = "io.github.zero42_aka_042.spoofmanager"
         minSdk = 28
         targetSdk = 36
-        versionCode = 130
-        versionName = "1.3.0"
+        versionCode = 131
+        versionName = "1.3.1"
     }
 
     signingConfigs {
