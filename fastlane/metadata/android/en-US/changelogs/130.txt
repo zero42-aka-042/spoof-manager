@@ -1,0 +1,1 @@
+- Added detection for the legacy org.zero42.lsp.sm package with an uninstall prompt to prevent conflicts

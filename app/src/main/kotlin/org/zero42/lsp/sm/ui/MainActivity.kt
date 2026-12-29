@@ -1,15 +1,19 @@
 package org.zero42.lsp.sm.ui
 
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.Drawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -21,6 +25,7 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
@@ -31,11 +36,14 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import io.github.libxposed.service.XposedService
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.zero42.lsp.sm.SpoofApp
 import org.zero42.lsp.sm.config.AppSpoofRule
 import org.zero42.lsp.sm.config.SpoofMode
 import org.zero42.lsp.sm.config.SpoofPrefs
+
+private const val LEGACY_PACKAGE = "org.zero42.lsp.sm"
 
 data class InstalledAppItem(
     val packageName: String,
@@ -71,6 +79,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun SpoofManagerScreen() {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val service by SpoofApp.serviceState.collectAsState()
     val prefs = remember(service) {
         runCatching { service?.getRemotePreferences(SpoofPrefs.GROUP_NAME) }.getOrNull()
@@ -82,7 +91,7 @@ private fun SpoofManagerScreen() {
     var defaultManifest by remember(prefs) {
         mutableStateOf(prefs?.let { SpoofPrefs.isDefaultManifestEnabled(it) } ?: false)
     }
-    var rulesMap by remember { mutableStateOf<Map<String, AppSpoofRule>>(emptyMap()) }
+    var rulesMap by remember { mutableStateOf>(emptyMap()) }
     var apps by remember { mutableStateOf<List<InstalledAppItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
 
@@ -91,7 +100,29 @@ private fun SpoofManagerScreen() {
     var onlyConfigured by remember { mutableStateOf(false) }
     var editingApp by remember { mutableStateOf<InstalledAppItem?>(null) }
 
+    var legacyChecked by rememberSaveable { mutableStateOf(false) }
+    var showLegacyWarning by rememberSaveable { mutableStateOf(false) }
+
+    val uninstallLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        scope.launch {
+            apps = withContext(Dispatchers.IO) { loadInstalledApps(context.packageManager) }
+        }
+    }
+
     LaunchedEffect(Unit) {
+        if (!legacyChecked) {
+            legacyChecked = true
+            if (context.packageName != LEGACY_PACKAGE) {
+                val installed = withContext(Dispatchers.IO) {
+                    isPackageInstalled(context.packageManager, LEGACY_PACKAGE)
+                }
+                if (installed) {
+                    showLegacyWarning = true
+                }
+            }
+        }
         apps = withContext(Dispatchers.IO) { loadInstalledApps(context.packageManager) }
         loading = false
     }
@@ -217,6 +248,39 @@ private fun SpoofManagerScreen() {
                 }
             }
         }
+    }
+
+    if (showLegacyWarning) {
+        AlertDialog(
+            onDismissRequest = { showLegacyWarning = false },
+            title = { Text("Legacy package detected") },
+            text = {
+                Text(
+                    "The old package ($LEGACY_PACKAGE) is still installed on this device. " +
+                        "Keeping both versions may cause conflicts or unexpected issues. " +
+                        "Do you want to uninstall it now?"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showLegacyWarning = false
+                        val intent = Intent(
+                            Intent.ACTION_DELETE,
+                            Uri.fromParts("package", LEGACY_PACKAGE, null)
+                        )
+                        runCatching { uninstallLauncher.launch(intent) }
+                    }
+                ) {
+                    Text("Yes")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLegacyWarning = false }) {
+                    Text("No")
+                }
+            }
+        )
     }
 
     val targetApp = editingApp
@@ -431,6 +495,20 @@ private fun ModeOptionRow(
             Text(title, style = MaterialTheme.typography.bodyMedium)
             Text(subtitle, style = MaterialTheme.typography.bodySmall)
         }
+    }
+}
+
+private fun isPackageInstalled(pm: PackageManager, packageName: String): Boolean {
+    return try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageInfo(packageName, 0)
+        }
+        true
+    } catch (_: PackageManager.NameNotFoundException) {
+        false
     }
 }
 
