@@ -91,7 +91,7 @@ private fun SpoofManagerScreen() {
     var defaultManifest by remember(prefs) {
         mutableStateOf(prefs?.let { SpoofPrefs.isDefaultManifestEnabled(it) } ?: false)
     }
-    var rulesMap by remember { mutableStateOf>(emptyMap()) }
+    var rulesMap by remember { mutableStateOf(emptyMap<String, AppSpoofRule>()) }
     var apps by remember { mutableStateOf<List<InstalledAppItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
 
