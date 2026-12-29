@@ -20,6 +20,15 @@ A fork of [whew-inc/FakeGApps](https://github.com/whew-inc/FakeGApps), rewritten
 2. Install the APK on a device running a framework that supports **libxposed API 102** (e.g., Vector 2.2+ / LSPosed API 102).
 3. Enable **spoof manager** in the **System Framework** (`system`) scope and reboot the device.
 
+> [!WARNING]
+> **Potential false-positive antivirus detection**
+>
+> Some antivirus engines may incorrectly flag certain project files, including R8 mapping files, as malicious (e.g. `Trojan:Script/Wacatac.B!ml`).
+>
+> This detection was reported to VirusTotal and subsequently changed after reanalysis.
+>
+> This is believed to be a false positive. However, users are encouraged to verify downloaded files using their own security tools and compare their SHA-256 hashes with the published release checksums.
+
 ## Credits
 
 Spoof Manager is a fork of
