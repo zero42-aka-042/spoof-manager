@@ -10,7 +10,7 @@ android {
     defaultConfig {
         applicationId = "io.github.zero42_aka_042.spoofmanager"
         minSdk = 28
-        targetSdk = 36
+        targetSdk = 37
         versionCode = 131
         versionName = "1.3.1"
     }
