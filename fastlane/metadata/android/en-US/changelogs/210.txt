@@ -1,0 +1,2 @@
+- update to 2.1.0 (2c439a7)
+- Add X.509 certificate details, System only filter, and auto release notes (ea3e887)
