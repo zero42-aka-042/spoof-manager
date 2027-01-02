@@ -16,12 +16,17 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -40,6 +45,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.zero42.lsp.sm.SpoofApp
 import org.zero42.lsp.sm.config.AppSpoofRule
+import org.zero42.lsp.sm.config.SignatureCatalog
+import org.zero42.lsp.sm.config.SignaturePreset
 import org.zero42.lsp.sm.config.SpoofMode
 import org.zero42.lsp.sm.config.SpoofPrefs
 
@@ -92,7 +99,7 @@ private fun SpoofManagerScreen() {
         mutableStateOf(prefs?.let { SpoofPrefs.isDefaultManifestEnabled(it) } ?: false)
     }
     var rulesMap by remember { mutableStateOf(emptyMap<String, AppSpoofRule>()) }
-    var apps by remember { mutableStateOf<List<InstalledAppItem>>(emptyList()) }
+    var apps by remember { mutableStateOf(emptyList<InstalledAppItem>()) }
     var loading by remember { mutableStateOf(true) }
 
     var searchQuery by remember { mutableStateOf("") }
@@ -288,6 +295,7 @@ private fun SpoofManagerScreen() {
         val currentRule = rulesMap[targetApp.packageName] ?: AppSpoofRule()
         EditAppRuleDialog(
             app = targetApp,
+            allApps = apps,
             initialRule = currentRule,
             onDismiss = { editingApp = null },
             onSave = { newRule ->
@@ -398,13 +406,18 @@ private fun AppRow(
 @Composable
 private fun EditAppRuleDialog(
     app: InstalledAppItem,
+    allApps: List<InstalledAppItem>,
     initialRule: AppSpoofRule,
     onDismiss: () -> Unit,
     onSave: (AppSpoofRule) -> Unit
 ) {
     var mode by remember { mutableStateOf(initialRule.mode) }
     var customHex by remember { mutableStateOf(initialRule.customSignatureHex) }
+    var showPicker by remember { mutableStateOf(false) }
     val hexValid = mode != SpoofMode.CUSTOM || SpoofPrefs.isValidHexSignature(customHex)
+    val sha256Preview = remember(customHex, hexValid) {
+        if (hexValid && customHex.isNotBlank()) SignatureCatalog.sha256Fingerprint(customHex) else ""
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -444,12 +457,32 @@ private fun EditAppRuleDialog(
                         supportingText = {
                             if (!hexValid) {
                                 Text("Enter a valid even-length hex certificate string")
+                            } else if (sha256Preview.isNotEmpty()) {
+                                Text(
+                                    text = "SHA-256: $sha256Preview",
+                                    fontFamily = FontFamily.Monospace,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         },
                         textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace),
-                        maxLines = 4,
+                        maxLines = 3,
                         modifier = Modifier.fillMaxWidth()
                     )
+
+                    OutlinedButton(
+                        onClick = { showPicker = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Fetch / Pick signature")
+                    }
 
                     if (app.currentSigHex.isNotEmpty()) {
                         TextButton(onClick = { customHex = app.currentSigHex }) {
@@ -470,6 +503,286 @@ private fun EditAppRuleDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text("Cancel")
+            }
+        }
+    )
+
+    if (showPicker) {
+        SignaturePickerDialog(
+            allApps = allApps,
+            onDismiss = { showPicker = false },
+            onSelect = { hex ->
+                customHex = hex
+                showPicker = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun SignaturePickerDialog(
+    allApps: List<InstalledAppItem>,
+    onDismiss: () -> Unit,
+    onSelect: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var selectedTab by remember { mutableStateOf(0) }
+    var catalogUrl by remember { mutableStateOf(SignatureCatalog.getSavedUrl(context)) }
+    var showUrlField by remember { mutableStateOf(false) }
+    var presets by remember { mutableStateOf(SignatureCatalog.loadCached(context)) }
+    var fetching by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var query by remember { mutableStateOf("") }
+    var selectedVendor by remember { mutableStateOf("") }
+
+    fun triggerFetch() {
+        scope.launch {
+            fetching = true
+            errorMsg = null
+            SignatureCatalog.fetch(context, catalogUrl)
+                .onSuccess { fetched ->
+                    presets = fetched
+                    if (fetched.isEmpty()) {
+                        errorMsg = "Catalog returned 0 valid signatures"
+                    }
+                }
+                .onFailure { e ->
+                    errorMsg = e.message ?: "Fetch failed"
+                }
+            fetching = false
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (presets.isEmpty()) {
+            triggerFetch()
+        }
+    }
+
+    val vendors = remember(presets) {
+        presets.map { it.vendor }.distinct().sorted()
+    }
+
+    val filteredPresets = remember(presets, query, selectedVendor) {
+        val q = query.trim().lowercase()
+        presets.filter { preset ->
+            if (selectedVendor.isNotEmpty() && preset.vendor != selectedVendor) return@filter false
+            if (q.isNotEmpty() &&
+                !preset.name.lowercase().contains(q) &&
+                !preset.vendor.lowercase().contains(q) &&
+                !preset.description.lowercase().contains(q)
+            ) {
+                return@filter false
+            }
+            true
+        }
+    }
+
+    val appsWithSigs = remember(allApps, query) {
+        val q = query.trim().lowercase()
+        allApps.filter { item ->
+            if (item.currentSigHex.isEmpty()) return@filter false
+            if (q.isNotEmpty() &&
+                !item.label.lowercase().contains(q) &&
+                !item.packageName.lowercase().contains(q)
+            ) {
+                return@filter false
+            }
+            true
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Select signature") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        label = { Text("Online catalog") }
+                    )
+                    FilterChip(
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        label = { Text("Installed apps") }
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = {
+                            Text(if (selectedTab == 0) "Search vendor or name" else "Search app")
+                        },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (selectedTab == 0) {
+                        IconButton(onClick = { triggerFetch() }, enabled = !fetching) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Refresh")
+                        }
+                        IconButton(onClick = { showUrlField = !showUrlField }) {
+                            Icon(Icons.Default.Link, contentDescription = "Catalog URL")
+                        }
+                    }
+                }
+
+                if (selectedTab == 0) {
+                    if (showUrlField) {
+                        OutlinedTextField(
+                            value = catalogUrl,
+                            onValueChange = { catalogUrl = it },
+                            label = { Text("Catalog JSON URL") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = { triggerFetch() }, enabled = !fetching) {
+                                Text("Fetch URL")
+                            }
+                            TextButton(onClick = { catalogUrl = SignatureCatalog.DEFAULT_URL }) {
+                                Text("Reset default")
+                            }
+                        }
+                    }
+
+                    if (fetching) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+
+                    if (errorMsg != null) {
+                        Text(
+                            text = errorMsg!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+
+                    if (vendors.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilterChip(
+                                selected = selectedVendor.isEmpty(),
+                                onClick = { selectedVendor = "" },
+                                label = { Text("All") }
+                            )
+                            vendors.forEach { vendor ->
+                                FilterChip(
+                                    selected = selectedVendor == vendor,
+                                    onClick = {
+                                        selectedVendor = if (selectedVendor == vendor) "" else vendor
+                                    },
+                                    label = { Text(vendor) }
+                                )
+                            }
+                        }
+                    }
+
+                    if (filteredPresets.isEmpty() && !fetching) {
+                        Text(
+                            text = "No signatures found. Tap refresh or check catalog URL.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp)
+                        ) {
+                            items(filteredPresets) { preset ->
+                                val fp = remember(preset.hex) {
+                                    SignatureCatalog.sha256Fingerprint(preset.hex)
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onSelect(preset.hex) }
+                                        .padding(vertical = 8.dp)
+                                ) {
+                                    Text(
+                                        text = "${preset.vendor} · ${preset.name}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (preset.description.isNotBlank()) {
+                                        Text(
+                                            text = preset.description,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Text(
+                                        text = fp,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                HorizontalDivider()
+                            }
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 300.dp)
+                    ) {
+                        items(appsWithSigs, key = { it.packageName }) { item ->
+                            val fp = remember(item.currentSigHex) {
+                                SignatureCatalog.sha256Fingerprint(item.currentSigHex)
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelect(item.currentSigHex) }
+                                    .padding(vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = item.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = item.packageName,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = fp,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            HorizontalDivider()
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close")
             }
         }
     )
