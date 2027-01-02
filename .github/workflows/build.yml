@@ -49,7 +49,7 @@ jobs:
             [ -z "$FILE" ] && continue
 
             case "$FILE" in
-              README.md|readme.md|*/README.md|*/readme.md|fastlane/*|docs/*)
+              README.md|readme.md|*/README.md|*/readme.md|fastlane/*|docs/*|scripts/*)
                 ;;
               app/build.gradle.kts)
                 RELEASE=true
@@ -84,7 +84,7 @@ jobs:
 
           else
             echo "should_build=false" >> "$GITHUB_OUTPUT"
-            echo "Only docs/README/fastlane changes. Skipping build."
+            echo "Only docs/README/fastlane/scripts changes. Skipping build."
           fi
 
       - name: Set up JDK 17
