@@ -26,6 +26,11 @@ jobs:
           EVENT_BEFORE: ${{ github.event.before }}
           CURRENT_SHA: ${{ github.sha }}
         run: |
+          VERSION_CODE=$(sed -nE \
+            's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' \
+            app/build.gradle.kts | head -n 1)
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             echo "should_build=true" >> "$GITHUB_OUTPUT"
             echo "build_type=prerelease" >> "$GITHUB_OUTPUT"
@@ -74,7 +79,7 @@ jobs:
             echo "version=$VERSION" >> "$GITHUB_OUTPUT"
             echo "should_build=true" >> "$GITHUB_OUTPUT"
 
-            echo "Release build: v$VERSION"
+            echo "Release build: v$VERSION (versionCode $VERSION_CODE)"
 
           elif [ "$OTHER" = true ]; then
             echo "build_type=prerelease" >> "$GITHUB_OUTPUT"
@@ -207,11 +212,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BUILD_TYPE: ${{ steps.detect.outputs.build_type }}
           VERSION: ${{ steps.detect.outputs.version }}
+          VERSION_CODE: ${{ steps.detect.outputs.version_code }}
           APK_SHA256: ${{ steps.vt_scan.outputs.apk_sha256 }}
           APK_VT_URL: ${{ steps.vt_scan.outputs.apk_vt_url }}
           HAS_MAPPING: ${{ steps.vt_scan.outputs.has_mapping }}
           MAPPING_SHA256: ${{ steps.vt_scan.outputs.mapping_sha256 }}
           MAPPING_VT_URL: ${{ steps.vt_scan.outputs.mapping_vt_url }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          CURRENT_SHA: ${{ github.sha }}
         run: |
           RELEASE_FILES=(spoof-manager.apk)
           if [ "$HAS_MAPPING" = "true" ]; then
@@ -221,13 +230,49 @@ jobs:
           if [ "$BUILD_TYPE" = "release" ]; then
             TAG_NAME="v$VERSION"
             RELEASE_TITLE="$VERSION"
+            PREV_TAG=$(git tag --merged HEAD --list 'v*' --sort=-v:refname | grep -Fxv "$TAG_NAME" | head -n 1 || true)
           else
             BUILD_TS=$(date -u +%s)
             TAG_NAME="ci-$(date -u -d "@$BUILD_TS" +'%Y%m%d-%H%M%S')"
             RELEASE_TITLE="CI ($(date -u -d "@$BUILD_TS" +'%Y-%m-%d %H:%M UTC'))"
+            PREV_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || true)
           fi
 
+          if [ -n "$PREV_TAG" ]; then
+            COMMIT_LOG=$(git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:'- %s (`%h`)' | head -n 50)
+          else
+            COMMIT_LOG=$(git log -n 15 --no-merges --pretty=format:'- %s (`%h`)')
+          fi
+
+          if [ -z "$COMMIT_LOG" ]; then
+            COMMIT_LOG=$(git log -n 1 --pretty=format:'- %s (`%h`)')
+          fi
+
+          FASTLANE_CHANGELOG="fastlane/metadata/android/en-US/changelogs/${VERSION_CODE}.txt"
+
           {
+            if [ "$BUILD_TYPE" = "prerelease" ]; then
+              echo "> Automated CI pre-release build from \`$BRANCH\`."
+              echo ""
+            elif [ -n "$VERSION_CODE" ] && [ -s "$FASTLANE_CHANGELOG" ]; then
+              echo "### Highlights"
+              cat "$FASTLANE_CHANGELOG"
+              echo ""
+            fi
+
+            if [ -n "$PREV_TAG" ]; then
+              echo "### Changes since \`$PREV_TAG\`"
+            else
+              echo "### What's Changed"
+            fi
+            printf '%s\n' "$COMMIT_LOG"
+            echo ""
+
+            if [ -n "$PREV_TAG" ]; then
+              echo "**Full Changelog:** https://github.com/${REPO}/compare/${PREV_TAG}...${TAG_NAME}"
+              echo ""
+            fi
+
             echo "### Security & Verification"
             echo "- **spoof-manager.apk**"
             echo "  - **SHA-256:** \`$APK_SHA256\`"
@@ -237,7 +282,7 @@ jobs:
               echo "  - **SHA-256:** \`$MAPPING_SHA256\`"
               echo "  - **VirusTotal:** $MAPPING_VT_URL"
             fi
-            echo "- **Commit:** \`${{ github.sha }}\`"
+            echo "- **Commit:** \`$CURRENT_SHA\`"
           } > release_notes.md
 
           if [ "$BUILD_TYPE" = "release" ]; then

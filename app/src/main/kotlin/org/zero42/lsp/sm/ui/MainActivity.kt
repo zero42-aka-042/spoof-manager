@@ -57,7 +57,13 @@ import org.zero42.lsp.sm.config.AppSpoofRule
 import org.zero42.lsp.sm.config.SignatureCatalog
 import org.zero42.lsp.sm.config.SpoofMode
 import org.zero42.lsp.sm.config.SpoofPrefs
+import java.io.ByteArrayInputStream
 import java.security.MessageDigest
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 
 private const val LEGACY_PACKAGE = "org.zero42.lsp.sm"
 
@@ -72,6 +78,15 @@ data class InstalledAppItem(
 ) {
     val currentSigHex: String get() = signaturesHex.firstOrNull().orEmpty()
 }
+
+private data class CertDetails(
+    val subject: String,
+    val issuer: String,
+    val validFrom: String,
+    val validUntil: String,
+    val sigAlg: String,
+    val serialHex: String
+)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -116,6 +131,7 @@ private fun SpoofManagerScreen() {
 
     var searchQuery by remember { mutableStateOf("") }
     var showSystem by remember { mutableStateOf(true) }
+    var onlySystem by remember { mutableStateOf(false) }
     var onlyConfigured by remember { mutableStateOf(false) }
     var editingApp by remember { mutableStateOf<InstalledAppItem?>(null) }
     var inspectingApp by remember { mutableStateOf<InstalledAppItem?>(null) }
@@ -153,9 +169,10 @@ private fun SpoofManagerScreen() {
         }
     }
 
-    val filteredApps = remember(apps, rulesMap, searchQuery, showSystem, onlyConfigured) {
+    val filteredApps = remember(apps, rulesMap, searchQuery, showSystem, onlySystem, onlyConfigured) {
         val q = searchQuery.trim().lowercase()
         apps.filter { app ->
+            if (onlySystem && !app.isSystem) return@filter false
             if (!showSystem && app.isSystem) return@filter false
             val rule = rulesMap[app.packageName] ?: AppSpoofRule()
             if (onlyConfigured && rule.mode == SpoofMode.DISABLED) return@filter false
@@ -235,6 +252,7 @@ private fun SpoofManagerScreen() {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -245,8 +263,19 @@ private fun SpoofManagerScreen() {
                 )
                 FilterChip(
                     selected = showSystem,
-                    onClick = { showSystem = !showSystem },
+                    onClick = {
+                        showSystem = !showSystem
+                        if (!showSystem) onlySystem = false
+                    },
                     label = { Text("System apps") }
+                )
+                FilterChip(
+                    selected = onlySystem,
+                    onClick = {
+                        onlySystem = !onlySystem
+                        if (onlySystem) showSystem = true
+                    },
+                    label = { Text("System only") }
                 )
             }
 
@@ -465,7 +494,7 @@ private fun AppSignatureDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 420.dp)
+                    .heightIn(max = 440.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -534,6 +563,7 @@ private fun SignatureCertificateCard(
     hex: String,
     context: Context
 ) {
+    val certDetails = remember(hex) { parseX509Details(hex) }
     val sha256 = remember(hex) { digestFingerprint(hex, "SHA-256") }
     val sha1 = remember(hex) { digestFingerprint(hex, "SHA-1") }
     val byteLength = hex.length / 2
@@ -551,6 +581,27 @@ private fun SignatureCertificateCard(
                 text = "$title ($byteLength bytes)",
                 style = MaterialTheme.typography.titleSmall
             )
+
+            if (certDetails != null) {
+                CertMetaRow(label = "Subject", value = certDetails.subject)
+                CertMetaRow(
+                    label = "Issuer",
+                    value = if (certDetails.issuer == certDetails.subject) {
+                        "${certDetails.issuer} (self-signed)"
+                    } else {
+                        certDetails.issuer
+                    }
+                )
+                CertMetaRow(
+                    label = "Validity (UTC)",
+                    value = "${certDetails.validFrom} → ${certDetails.validUntil}"
+                )
+                CertMetaRow(
+                    label = "Algorithm / Serial",
+                    value = "${certDetails.sigAlg} · ${certDetails.serialHex}"
+                )
+                HorizontalDivider()
+            }
 
             FingerprintCopyRow(
                 label = "SHA-256",
@@ -629,6 +680,26 @@ private fun SignatureCertificateCard(
                     Text("Copy JSON")
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CertMetaRow(
+    label: String,
+    value: String
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary
+        )
+        SelectionContainer {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodySmall
+            )
         }
     }
 }
@@ -1087,6 +1158,30 @@ private fun ModeOptionRow(
             Text(subtitle, style = MaterialTheme.typography.bodySmall)
         }
     }
+}
+
+private fun parseX509Details(hex: String): CertDetails? {
+    val clean = SpoofPrefs.normalizeHex(hex)
+    if (clean.isEmpty() || clean.length % 2 != 0) return null
+    return runCatching {
+        val bytes = ByteArray(clean.length / 2) { idx ->
+            clean.substring(idx * 2, idx * 2 + 2).toInt(16).toByte()
+        }
+        val factory = CertificateFactory.getInstance("X.509")
+        val cert = factory.generateCertificate(ByteArrayInputStream(bytes)) as? X509Certificate
+            ?: return null
+        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        CertDetails(
+            subject = cert.subjectX500Principal.name,
+            issuer = cert.issuerX500Principal.name,
+            validFrom = fmt.format(cert.notBefore),
+            validUntil = fmt.format(cert.notAfter),
+            sigAlg = cert.sigAlgName,
+            serialHex = cert.serialNumber.toString(16).uppercase(Locale.US)
+        )
+    }.getOrNull()
 }
 
 private fun copyToClipboard(context: Context, label: String, text: String) {
