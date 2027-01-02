@@ -1,5 +1,8 @@
 package org.zero42.lsp.sm.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
@@ -8,6 +11,7 @@ import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -21,10 +25,14 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -43,12 +51,13 @@ import io.github.libxposed.service.XposedService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import org.zero42.lsp.sm.SpoofApp
 import org.zero42.lsp.sm.config.AppSpoofRule
 import org.zero42.lsp.sm.config.SignatureCatalog
-import org.zero42.lsp.sm.config.SignaturePreset
 import org.zero42.lsp.sm.config.SpoofMode
 import org.zero42.lsp.sm.config.SpoofPrefs
+import java.security.MessageDigest
 
 private const val LEGACY_PACKAGE = "org.zero42.lsp.sm"
 
@@ -57,9 +66,12 @@ data class InstalledAppItem(
     val label: String,
     val isSystem: Boolean,
     val hasManifestFakeSig: Boolean,
-    val currentSigHex: String,
+    val signaturesHex: List<String>,
+    val pastSignaturesHex: List<String>,
     val icon: Drawable?
-)
+) {
+    val currentSigHex: String get() = signaturesHex.firstOrNull().orEmpty()
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -106,6 +118,7 @@ private fun SpoofManagerScreen() {
     var showSystem by remember { mutableStateOf(true) }
     var onlyConfigured by remember { mutableStateOf(false) }
     var editingApp by remember { mutableStateOf<InstalledAppItem?>(null) }
+    var inspectingApp by remember { mutableStateOf<InstalledAppItem?>(null) }
 
     var legacyChecked by rememberSaveable { mutableStateOf(false) }
     var showLegacyWarning by rememberSaveable { mutableStateOf(false) }
@@ -248,8 +261,9 @@ private fun SpoofManagerScreen() {
                         AppRow(
                             app = app,
                             rule = rule,
-                            enabled = prefs != null,
-                            onClick = { editingApp = app }
+                            canEditRule = prefs != null,
+                            onEditRule = { editingApp = app },
+                            onInspectSignature = { inspectingApp = app }
                         )
                     }
                 }
@@ -298,11 +312,21 @@ private fun SpoofManagerScreen() {
             allApps = apps,
             initialRule = currentRule,
             onDismiss = { editingApp = null },
+            onInspectSignature = { inspectingApp = targetApp },
             onSave = { newRule ->
                 SpoofPrefs.writeRule(prefs, targetApp.packageName, newRule)
                 rulesMap = rulesMap.toMutableMap().apply { put(targetApp.packageName, newRule) }
                 editingApp = null
             }
+        )
+    }
+
+    val inspected = inspectingApp
+    if (inspected != null) {
+        AppSignatureDialog(
+            app = inspected,
+            rule = rulesMap[inspected.packageName] ?: AppSpoofRule(),
+            onDismiss = { inspectingApp = null }
         )
     }
 }
@@ -353,15 +377,18 @@ private fun FrameworkStatusBanner(service: XposedService?) {
 private fun AppRow(
     app: InstalledAppItem,
     rule: AppSpoofRule,
-    enabled: Boolean,
-    onClick: () -> Unit
+    canEditRule: Boolean,
+    onEditRule: () -> Unit,
+    onInspectSignature: () -> Unit
 ) {
     val iconBitmap = remember(app.packageName) {
         runCatching { app.icon?.toBitmap(96, 96)?.asImageBitmap() }.getOrNull()
     }
 
     ListItem(
-        modifier = Modifier.clickable(enabled = enabled, onClick = onClick),
+        modifier = Modifier.clickable {
+            if (canEditRule) onEditRule() else onInspectSignature()
+        },
         leadingContent = {
             if (iconBitmap != null) {
                 Image(
@@ -377,7 +404,7 @@ private fun AppRow(
         supportingContent = {
             Column {
                 Text(
-                    app.packageName,
+                    text = if (app.isSystem) "${app.packageName} · System" else app.packageName,
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -392,15 +419,252 @@ private fun AppRow(
             }
         },
         trailingContent = {
-            val badgeText = when (rule.mode) {
-                SpoofMode.DISABLED -> "Off"
-                SpoofMode.MANIFEST -> "Manifest"
-                SpoofMode.CUSTOM -> "Custom"
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onInspectSignature) {
+                    Icon(
+                        imageVector = Icons.Default.Fingerprint,
+                        contentDescription = "View signature"
+                    )
+                }
+                if (canEditRule) {
+                    val badgeText = when (rule.mode) {
+                        SpoofMode.DISABLED -> "Off"
+                        SpoofMode.MANIFEST -> "Manifest"
+                        SpoofMode.CUSTOM -> "Custom"
+                    }
+                    AssistChip(onClick = onEditRule, label = { Text(badgeText) })
+                }
             }
-            AssistChip(onClick = onClick, enabled = enabled, label = { Text(badgeText) })
         }
     )
     HorizontalDivider()
+}
+
+@Composable
+private fun AppSignatureDialog(
+    app: InstalledAppItem,
+    rule: AppSpoofRule,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Text(app.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    text = if (app.isSystem) "${app.packageName} (System)" else app.packageName,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (rule.mode != SpoofMode.DISABLED) {
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer
+                        )
+                    ) {
+                        Text(
+                            text = "Active spoof rule (${rule.mode.name}): Android may report the spoofed certificate for this package.",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+
+                if (app.signaturesHex.isEmpty()) {
+                    Text(
+                        text = "No signing certificates reported by PackageManager.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                } else {
+                    app.signaturesHex.forEachIndexed { index, hex ->
+                        SignatureCertificateCard(
+                            title = if (app.signaturesHex.size > 1) {
+                                "Signer #${index + 1}"
+                            } else {
+                                "Current signature"
+                            },
+                            app = app,
+                            hex = hex,
+                            context = context
+                        )
+                    }
+                }
+
+                if (app.pastSignaturesHex.isNotEmpty()) {
+                    Text(
+                        text = "Signing history (APK v3 rotation)",
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    app.pastSignaturesHex.forEachIndexed { index, hex ->
+                        SignatureCertificateCard(
+                            title = "Past signer #${index + 1}",
+                            app = app,
+                            hex = hex,
+                            context = context
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close")
+            }
+        }
+    )
+}
+
+@Composable
+private fun SignatureCertificateCard(
+    title: String,
+    app: InstalledAppItem,
+    hex: String,
+    context: Context
+) {
+    val sha256 = remember(hex) { digestFingerprint(hex, "SHA-256") }
+    val sha1 = remember(hex) { digestFingerprint(hex, "SHA-1") }
+    val byteLength = hex.length / 2
+
+    Surface(
+        tonalElevation = 2.dp,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "$title ($byteLength bytes)",
+                style = MaterialTheme.typography.titleSmall
+            )
+
+            FingerprintCopyRow(
+                label = "SHA-256",
+                value = sha256,
+                onCopy = { copyToClipboard(context, "SHA-256", sha256) }
+            )
+
+            FingerprintCopyRow(
+                label = "SHA-1",
+                value = sha1,
+                onCopy = { copyToClipboard(context, "SHA-1", sha1) }
+            )
+
+            Text(
+                text = "DER Hex",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = MaterialTheme.shapes.small,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 100.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(8.dp)
+                ) {
+                    SelectionContainer {
+                        Text(
+                            text = hex,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { copyToClipboard(context, "DER Hex", hex) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ContentCopy,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Copy Hex")
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        val jsonEntry = JSONObject().apply {
+                            put("vendor", if (app.isSystem) "OEM" else "App")
+                            put("name", app.label)
+                            put("description", "Extracted from ${app.packageName}")
+                            put("hex", hex)
+                        }.toString(2)
+                        copyToClipboard(context, "Catalog JSON", jsonEntry)
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ContentCopy,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Copy JSON")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FingerprintCopyRow(
+    label: String,
+    value: String,
+    onCopy: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+            SelectionContainer {
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+        }
+        IconButton(onClick = onCopy) {
+            Icon(
+                imageVector = Icons.Default.ContentCopy,
+                contentDescription = "Copy $label",
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
 }
 
 @Composable
@@ -409,6 +673,7 @@ private fun EditAppRuleDialog(
     allApps: List<InstalledAppItem>,
     initialRule: AppSpoofRule,
     onDismiss: () -> Unit,
+    onInspectSignature: () -> Unit,
     onSave: (AppSpoofRule) -> Unit
 ) {
     var mode by remember { mutableStateOf(initialRule.mode) }
@@ -429,6 +694,19 @@ private fun EditAppRuleDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(
+                    onClick = onInspectSignature,
+                    contentPadding = PaddingValues(horizontal = 0.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Fingerprint,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("View / Copy app signature")
+                }
+
                 ModeOptionRow(
                     title = "Disabled",
                     subtitle = "Do not spoof signature",
@@ -754,7 +1032,7 @@ private fun SignaturePickerDialog(
                                     .padding(vertical = 8.dp)
                             ) {
                                 Text(
-                                    text = item.label,
+                                    text = if (item.isSystem) "${item.label} (System)" else item.label,
                                     style = MaterialTheme.typography.bodyMedium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -811,6 +1089,27 @@ private fun ModeOptionRow(
     }
 }
 
+private fun copyToClipboard(context: Context, label: String, text: String) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+        Toast.makeText(context, "$label copied", Toast.LENGTH_SHORT).show()
+    }
+}
+
+private fun digestFingerprint(hex: String, algorithm: String): String {
+    val clean = SpoofPrefs.normalizeHex(hex)
+    if (clean.isEmpty() || clean.length % 2 != 0) return ""
+    return runCatching {
+        val bytes = ByteArray(clean.length / 2) { idx ->
+            clean.substring(idx * 2, idx * 2 + 2).toInt(16).toByte()
+        }
+        MessageDigest.getInstance(algorithm)
+            .digest(bytes)
+            .joinToString(":") { "%02X".format(it) }
+    }.getOrDefault("")
+}
+
 private fun isPackageInstalled(pm: PackageManager, packageName: String): Boolean {
     return try {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -834,22 +1133,50 @@ private fun loadInstalledApps(pm: PackageManager): List<InstalledAppItem> {
             PackageManager.GET_SIGNATURES
         }
 
-    return pm.getInstalledPackages(flags)
-        .mapNotNull { pi ->
-            val ai = pi.applicationInfo ?: return@mapNotNull null
-            val sigHex = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                pi.signingInfo?.apkContentsSigners?.firstOrNull()?.toCharsString().orEmpty()
-            } else {
-                pi.signatures?.firstOrNull()?.toCharsString().orEmpty()
-            }
-            InstalledAppItem(
-                packageName = pi.packageName,
-                label = ai.loadLabel(pm).toString(),
-                isSystem = (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0,
-                hasManifestFakeSig = ai.metaData?.containsKey("fake-signature") == true,
-                currentSigHex = sigHex,
-                icon = runCatching { ai.loadIcon(pm) }.getOrNull()
-            )
+    val packages = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(flags.toLong()))
+    } else {
+        pm.getInstalledPackages(flags)
+    }
+
+    return packages.mapNotNull { pi ->
+        val ai = pi.applicationInfo ?: return@mapNotNull null
+        val currentSigs: List<String>
+        val pastSigs: List<String>
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = pi.signingInfo
+            currentSigs = info?.apkContentsSigners
+                ?.map { it.toCharsString().lowercase() }
+                ?.filter { it.isNotEmpty() }
+                ?.distinct()
+                .orEmpty()
+            pastSigs = info?.signingCertificateHistory
+                ?.map { it.toCharsString().lowercase() }
+                ?.filter { it.isNotEmpty() && it !in currentSigs }
+                ?.distinct()
+                .orEmpty()
+        } else {
+            currentSigs = pi.signatures
+                ?.map { it.toCharsString().lowercase() }
+                ?.filter { it.isNotEmpty() }
+                ?.distinct()
+                .orEmpty()
+            pastSigs = emptyList()
         }
-        .sortedWith(compareByDescending<InstalledAppItem> { it.hasManifestFakeSig }.thenBy { it.label.lowercase() })
+
+        val isSystemApp = (ai.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0
+
+        InstalledAppItem(
+            packageName = pi.packageName,
+            label = ai.loadLabel(pm).toString(),
+            isSystem = isSystemApp,
+            hasManifestFakeSig = ai.metaData?.containsKey("fake-signature") == true,
+            signaturesHex = currentSigs,
+            pastSignaturesHex = pastSigs,
+            icon = runCatching { ai.loadIcon(pm) }.getOrNull()
+        )
+    }.sortedWith(
+        compareByDescending<InstalledAppItem> { it.hasManifestFakeSig }
+            .thenBy { it.label.lowercase() }
+    )
 }
